@@ -1,0 +1,166 @@
+project:
+  title: "Curriculum SpecAugment + Self-Conditioned Conformer-CTC for Robust ASR on LibriSpeech"
+  research_question: "On LibriSpeech 960h, does self-conditioned Conformer-CTC with curriculum SpecAugment reduce WER on test-other by at least 8% relative to a vanilla Conformer-CTC (and DeepSpeech2 baseline) at similar decoding cost?"
+
+paths:
+  data_root: "data"
+  tokenizer_dir: "artifacts/tokenizer"
+  tokenizer_path: "artifacts/tokenizer/tokenizer.json"
+  checkpoints_dir: "artifacts/checkpoints"
+  artifacts_dir: "artifacts"
+
+dataset:
+  kind: "smoke"
+  train_split: "train"
+  dev_splits: ["dev-clean", "dev-other"]
+  test_splits: ["test-clean", "test-other"]
+  smoke:
+    note: "Tiny synthetic dataset for fast CI/smoke validation."
+
+audio:
+  sample_rate: 16000
+  n_fft: 400
+  win_length: 400
+  hop_length: 160
+  n_mels: 80
+
+tokenizer:
+  type: "char"
+  vocab_size: 128
+
+training:
+  seed: 1337
+  deterministic: true
+  device: "auto"
+  mixed_precision: true
+  batch_size: 8
+  num_workers: 0
+  pin_memory: true
+  epochs: 1
+  lr: 0.001
+  weight_decay: 0.0001
+  warmup_steps: 5
+  grad_clip_norm: 5.0
+  ema_decay: 0.99
+  checkpoint_split: "dev-other"
+
+specaugment:
+  curriculum:
+    start_epoch: 1
+    end_epoch: 10
+    min_time_masks: 1
+    max_time_masks: 2
+    min_time_mask_width: 5
+    max_time_mask_width: 20
+    min_freq_masks: 1
+    max_freq_masks: 2
+    min_freq_mask_width: 4
+    max_freq_mask_width: 12
+  fixed:
+    time_masks: 2
+    time_mask_width: 15
+    freq_masks: 2
+    freq_mask_width: 8
+
+evaluation:
+  batch_size: 8
+  num_workers: 0
+  bootstrap_samples: 200
+  significance_pairs:
+    - label: "Proposed vs Baseline"
+      better: "conformer_sc_curriculum"
+      worse: "baseline_deepspeech2"
+      splits: ["test-clean", "test-other"]
+    - label: "Proposed vs Remove self-conditioning"
+      better: "conformer_sc_curriculum"
+      worse: "ablation_remove_self_conditioning"
+      splits: ["test-clean", "test-other"]
+
+experiments:
+  baseline_deepspeech2:
+    description: "DeepSpeech2-style BiLSTM-CTC baseline (same tokenizer, same feature pipeline, same decoding/eval stack) to isolate architecture gains."
+    model:
+      type: "deepspeech2"
+      conv_channels: 16
+      hidden_size: 96
+      num_layers: 2
+      dropout: 0.1
+    self_conditioning: false
+    specaugment_schedule: "curriculum"
+    decoding:
+      strategy: "beam"
+      beam_size: 4
+
+  conformer_sc_curriculum:
+    description: "Self-conditioned Conformer-CTC with curriculum SpecAugment."
+    model:
+      type: "conformer"
+      encoder_dim: 96
+      num_heads: 4
+      ffn_dim: 192
+      num_layers: 2
+      dropout: 0.1
+      depthwise_conv_kernel_size: 15
+    self_conditioning: true
+    specaugment_schedule: "curriculum"
+    decoding:
+      strategy: "beam"
+      beam_size: 4
+
+  ablation_remove_self_conditioning:
+    description: "Remove self-conditioning from Conformer-CTC."
+    model:
+      type: "conformer"
+      encoder_dim: 96
+      num_heads: 4
+      ffn_dim: 192
+      num_layers: 2
+      dropout: 0.1
+      depthwise_conv_kernel_size: 15
+    self_conditioning: false
+    specaugment_schedule: "curriculum"
+    decoding:
+      strategy: "beam"
+      beam_size: 4
+
+  ablation_fixed_specaugment:
+    description: "Replace curriculum SpecAugment with fixed masking schedule."
+    model:
+      type: "conformer"
+      encoder_dim: 96
+      num_heads: 4
+      ffn_dim: 192
+      num_layers: 2
+      dropout: 0.1
+      depthwise_conv_kernel_size: 15
+    self_conditioning: true
+    specaugment_schedule: "fixed"
+    decoding:
+      strategy: "beam"
+      beam_size: 4
+
+  ablation_greedy_decoding:
+    description: "Greedy decoding vs beam + LM shallow fusion (accuracy/latency tradeoff)."
+    model:
+      type: "conformer"
+      encoder_dim: 96
+      num_heads: 4
+      ffn_dim: 192
+      num_layers: 2
+      dropout: 0.1
+      depthwise_conv_kernel_size: 15
+    self_conditioning: true
+    specaugment_schedule: "curriculum"
+    decoding:
+      strategy: "greedy"
+      beam_size: 1
+
+runner:
+  train_experiments:
+    - "baseline_deepspeech2"
+    - "conformer_sc_curriculum"
+    - "ablation_remove_self_conditioning"
+  eval_experiments:
+    - "baseline_deepspeech2"
+    - "conformer_sc_curriculum"
+    - "ablation_remove_self_conditioning"
